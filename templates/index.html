@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Voice Agent</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            min-height: 100vh;
+            background-color: #0d1117;
+            color: #c9d1d9;
+            padding: 2rem;
+        }
+        .container {
+            width: 100%;
+            max-width: 500px;
+            padding: 2rem;
+            background-color: #161b22;
+            border: 1px solid #30363d;
+            box-shadow: 0 10px 15px rgba(0, 0, 0, 0.2);
+            border-radius: 1rem;
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+        .record-button-container {
+            position: relative;
+            width: 100px;
+            height: 100px;
+            margin: 0 auto;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        .record-button {
+            width: 80px;
+            height: 80px;
+            background-color: #e53e3e;
+            border-radius: 50%;
+            border: none;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 0 0 5px rgba(239, 68, 68, 0.3);
+        }
+        .record-button:hover {
+            transform: scale(1.05);
+        }
+        .record-button.recording {
+            animation: pulse-red 1.5s infinite;
+        }
+        .record-button.recording::before {
+            content: '';
+            width: 25px;
+            height: 25px;
+            background-color: #e53e3e;
+            border-radius: 4px;
+        }
+        .record-button:not(.recording)::before {
+            content: '🎙️';
+            font-size: 2.5rem;
+            line-height: 1;
+            display: block;
+        }
+        .record-button:disabled {
+            cursor: not-allowed;
+            opacity: 0.5;
+            animation: none;
+        }
+        @keyframes pulse-red {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+            70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        /* Styles for chat messages */
+        .chat-message-bubble {
+            padding: 0.5rem 1rem;
+            border-radius: 0.75rem;
+            max-width: 80%;
+            margin-bottom: 0.5rem;
+            word-wrap: break-word;
+        }
+        .user-message {
+            background-color: #2a3440;
+            color: #ffffff;
+            align-self: flex-end;
+            margin-left: auto;
+        }
+        .ai-message {
+            background-color: #222933;
+            color: #d1d5db;
+            align-self: flex-start;
+            margin-right: auto;
+        }
+        #conversationLog {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            margin-top: 1rem;
+            padding: 1rem;
+            border: 1px solid #30363d;
+            border-radius: 0.75rem;
+            background-color: #0d1117;
+            max-height: 300px;
+            overflow-y: auto;
+            scroll-behavior: smooth;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1 class="text-3xl font-bold mb-6 text-gray-200">AI Voice Agent</h1>
+        <div id="agentStatus" class="text-sm text-gray-400 mb-4">
+            Click the microphone to start talking.
+        </div>
+        
+        <!-- The single recording button -->
+        <div class="record-button-container">
+            <button id="toggleRecordingButton" class="record-button" aria-label="Toggle Recording"></button>
+        </div>
+
+        <!-- Conversation Log -->
+        <div id="conversationLog" class="w-full text-sm text-gray-700">
+            <p class="ai-message chat-message-bubble">Hello! How can I help you today?</p>
+        </div>
+
+        <!-- Hidden audio player -->
+        <audio id="llmAudioPlayback" hidden></audio>
+
+        <!-- Hidden debug displays -->
+        <div id="sessionIdDisplay" class="text-xs text-gray-400 mt-4 hidden"></div>
+        <div id="userTranscriptionDisplay" class="text-xs text-gray-400 mt-2 hidden"></div>
+        <div id="llmResponseDisplay" class="text-xs text-gray-400 mt-2 hidden"></div>
+        <div id="murfVoiceIdDisplay" class="text-xs text-gray-400 mt-2 hidden"></div>
+    </div>
+
+    <script>
+        // === Core Agent Logic ===
+        const toggleRecordingButton = document.getElementById('toggleRecordingButton');
+        const llmAudioPlayback = document.getElementById('llmAudioPlayback');
+        const agentStatus = document.getElementById('agentStatus');
+        const conversationLog = document.getElementById('conversationLog');
+        const userTranscriptionDisplay = document.getElementById('userTranscriptionDisplay');
+        const llmResponseDisplay = document.getElementById('llmResponseDisplay');
+        const murfVoiceIdDisplay = document.getElementById('murfVoiceIdDisplay');
+        const sessionIdDisplay = document.getElementById('sessionIdDisplay');
+        
+        let mediaRecorder;
+        let audioChunks = [];
+        let currentSessionId = localStorage.getItem('chatSessionId');
+
+        function generateUUID() {
+            return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+                var r = Math.random() * 16 | 0, v = c == 'x' ? r : (r & 0x3 | 0x8);
+                return v.toString(16);
+            });
+        }
+
+        if (!currentSessionId) {
+            currentSessionId = generateUUID();
+            localStorage.setItem('chatSessionId', currentSessionId);
+        }
+        sessionIdDisplay.textContent = `Session ID: ${currentSessionId}`;
+
+        function addMessageToLog(message, sender) {
+            const messageElement = document.createElement('p');
+            messageElement.classList.add('chat-message-bubble');
+            if (sender === 'user') {
+                messageElement.classList.add('user-message');
+            } else if (sender === 'ai') {
+                messageElement.classList.add('ai-message');
+            }
+            messageElement.textContent = message;
+            conversationLog.appendChild(messageElement);
+            conversationLog.scrollTop = conversationLog.scrollHeight;
+        }
+
+        function toggleRecordingUI(isRecording) {
+            if (isRecording) {
+                toggleRecordingButton.classList.add('recording');
+                agentStatus.textContent = 'Recording...';
+            } else {
+                toggleRecordingButton.classList.remove('recording');
+                agentStatus.textContent = 'Processing your query...';
+            }
+        }
+
+        toggleRecordingButton.addEventListener('click', async () => {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder.stop();
+                toggleRecordingUI(false);
+            } else {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    mediaRecorder = new MediaRecorder(stream);
+                    
+                    audioChunks = [];
+                    mediaRecorder.ondataavailable = (event) => {
+                        audioChunks.push(event.data);
+                    };
+
+                    mediaRecorder.onstop = async () => {
+                        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                        const formData = new FormData();
+                        formData.append('audio', audioBlob, 'recording.webm');
+
+                        try {
+                            const chatResponse = await fetch(`/agent/chat/${currentSessionId}`, {
+                                method: 'POST',
+                                body: formData
+                            });
+                            
+                            if (!chatResponse.ok) {
+                                const errorResult = await chatResponse.json();
+                                const errorMessage = errorResult.error || `HTTP error! Status: ${chatResponse.status}`;
+                                agentStatus.textContent = `Error: ${errorMessage}`;
+                                console.error('Backend API error:', errorResult);
+                                
+                                if (errorResult.fallback_audio_url) {
+                                    llmAudioPlayback.src = errorResult.fallback_audio_url;
+                                    llmAudioPlayback.play();
+                                }
+                                addMessageToLog(errorResult.error || "An error occurred. Please try again.", 'ai');
+                                return;
+                            }
+
+                            const chatResult = await chatResponse.json();
+                            
+                            if (chatResult.user_query_transcription) {
+                                addMessageToLog(chatResult.user_query_transcription, 'user');
+                                userTranscriptionDisplay.textContent = `You said (transcribed): "${chatResult.user_query_transcription}"`;
+                                userTranscriptionDisplay.classList.remove('hidden');
+                            }
+
+                            if (chatResult.llm_text_response) {
+                                addMessageToLog(chatResult.llm_text_response, 'ai');
+                                llmResponseDisplay.textContent = `AI Responded (text): "${chatResult.llm_text_response}"`;
+                                llmResponseDisplay.classList.remove('hidden');
+                            }
+
+                            if (chatResult.llm_audio_url) {
+                                llmAudioPlayback.src = chatResult.llm_audio_url;
+                                llmAudioPlayback.play();
+                                agentStatus.textContent = 'AI is speaking!';
+                            } else {
+                                agentStatus.textContent = "Error: No audio URL received for LLM response.";
+                                console.error("No audio URL received for LLM response:", chatResult);
+                                addMessageToLog("I generated a response, but couldn't get the audio for it.", 'ai');
+                                if (chatResult.fallback_audio_url) {
+                                    llmAudioPlayback.src = chatResult.fallback_audio_url;
+                                    llmAudioPlayback.play();
+                                }
+                            }
+
+                            if (chatResult.murf_voice_id_used) {
+                                murfVoiceIdDisplay.textContent = `Murf Voice ID: ${chatResult.murf_voice_id_used}`;
+                                murfVoiceIdDisplay.classList.remove('hidden');
+                            }
+                            
+                        } catch (error) {
+                            console.error('Error processing LLM query (frontend catch):', error);
+                            agentStatus.textContent = `Error: ${error.message}. Check console for details.`;
+                            addMessageToLog("An unexpected error occurred. Please try again.", 'ai');
+                        }
+                    };
+
+                    mediaRecorder.start();
+                    toggleRecordingUI(true);
+                } catch (err) {
+                    console.error('Error accessing microphone:', err);
+                    agentStatus.textContent = `Error: Microphone access denied. Please allow microphone access in your browser settings.`;
+                    addMessageToLog("Error: Microphone access denied. Please allow microphone access.", 'ai');
+                }
+            }
+        });
+    </script>
+</body>
+</html>
